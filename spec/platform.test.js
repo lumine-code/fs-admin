@@ -1,3 +1,6 @@
+const assert = require("node:assert/strict");
+const { describe, it } = require("node:test");
+const { inspect, isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -5,6 +8,15 @@ const EventEmitter = require("node:events");
 
 const source = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
 const buildSource = fs.readFileSync(path.join(__dirname, "..", "script", "build.js"), "utf8");
+
+function assertCalledWith(mock, ...expected) {
+  // The vm creates its own array and object prototypes. Compare the argument values.
+  const calls = mock.mock.calls.map((call) => structuredClone(call.arguments));
+  assert.ok(
+    calls.some((args) => isDeepStrictEqual(args, expected)),
+    `Expected a call with ${inspect(expected)}, got ${inspect(calls)}`,
+  );
+}
 
 function loadForPlatform(platform, childProcess, binding) {
   const module = { exports: {} };
@@ -25,58 +37,56 @@ function loadForPlatform(platform, childProcess, binding) {
 }
 
 describe("platform requirements", () => {
-  it("loads Linux and writes through pkexec without a native binary", () => {
+  it("loads Linux and writes through pkexec without a native binary", (t) => {
     const child = new EventEmitter();
-    child.stdin = { write: jasmine.createSpy("write"), end: jasmine.createSpy("end") };
+    child.stdin = { write: t.mock.fn(), end: t.mock.fn() };
     const childProcess = {
-      spawnSync: jasmine.createSpy("spawnSync").and.returnValue({ status: 0 }),
-      spawn: jasmine.createSpy("spawn").and.returnValue(child),
+      spawnSync: t.mock.fn(() => ({ status: 0 })),
+      spawn: t.mock.fn(() => child),
     };
     const fsAdmin = loadForPlatform("linux", childProcess);
     const stream = fsAdmin.createWriteStream("/etc/example");
-    const finish = jasmine.createSpy("finish");
+    const finish = t.mock.fn();
     stream.write("content", "utf8");
     stream.end(finish);
     child.emit("exit", 0);
 
-    expect(childProcess.spawnSync).toHaveBeenCalledWith("/usr/bin/pkexec", ["/bin/dd"]);
-    expect(childProcess.spawn).toHaveBeenCalledWith("/usr/bin/pkexec", [
-      "/bin/dd",
-      "of=/etc/example",
-    ]);
-    expect(child.stdin.write).toHaveBeenCalledWith("content", "utf8", undefined);
-    expect(child.stdin.end).toHaveBeenCalled();
-    expect(finish).toHaveBeenCalled();
+    assertCalledWith(childProcess.spawnSync, "/usr/bin/pkexec", ["/bin/dd"]);
+    assertCalledWith(childProcess.spawn, "/usr/bin/pkexec", ["/bin/dd", "of=/etc/example"]);
+    assertCalledWith(child.stdin.write, "content", "utf8", undefined);
+    assert.ok(child.stdin.end.mock.callCount() > 0);
+    assert.ok(finish.mock.callCount() > 0);
     fsAdmin.clearAuthorizationCache();
-    expect(childProcess.spawnSync).toHaveBeenCalledWith("/bin/pkcheck", ["--revoke-temp"]);
+    assertCalledWith(childProcess.spawnSync, "/bin/pkcheck", ["--revoke-temp"]);
   });
 
   for (const platform of ["darwin", "win32"]) {
-    it(`still requires the native binary on ${platform}`, () => {
-      expect(() => loadForPlatform(platform, {})).toThrowError("No native binary is installed");
-      const binding = {
-        spawnAsAdmin: jasmine.createSpy("spawnAsAdmin"),
-      };
+    it(`still requires the native binary on ${platform}`, (t) => {
+      assert.throws(
+        () => loadForPlatform(platform, {}),
+        (error) => error instanceof Error && error.message === "No native binary is installed",
+      );
+      const binding = { spawnAsAdmin: t.mock.fn() };
       const fsAdmin = loadForPlatform(platform, {}, binding);
-      const callback = jasmine.createSpy("callback");
+      const callback = t.mock.fn();
       fsAdmin.symlink("target", "link", callback);
-      expect(binding.spawnAsAdmin).toHaveBeenCalled();
+      assert.ok(binding.spawnAsAdmin.mock.callCount() > 0);
     });
   }
 
-  it("skips the native toolchain when installing or building on Linux", () => {
-    const requireDependency = jasmine.createSpy("require");
+  it("skips the native toolchain when installing or building on Linux", (t) => {
+    const requireDependency = t.mock.fn();
     vm.runInNewContext(buildSource, { require: requireDependency, process: { platform: "linux" } });
-    expect(requireDependency).not.toHaveBeenCalled();
+    assert.equal(requireDependency.mock.callCount(), 0);
   });
 
   for (const platform of ["darwin", "win32"]) {
-    it(`builds the native addon on ${platform} and preserves a failed exit status`, () => {
-      const spawnSync = jasmine.createSpy("spawnSync").and.returnValue({ status: 7 });
+    it(`builds the native addon on ${platform} and preserves a failed exit status`, (t) => {
+      const spawnSync = t.mock.fn(() => ({ status: 7 }));
       const process = { platform };
       vm.runInNewContext(buildSource, { require: () => ({ spawnSync }), process });
-      expect(spawnSync).toHaveBeenCalledWith("node-gyp rebuild", { stdio: "inherit", shell: true });
-      expect(process.exitCode).toBe(7);
+      assertCalledWith(spawnSync, "node-gyp rebuild", { stdio: "inherit", shell: true });
+      assert.equal(process.exitCode, 7);
     });
   }
 });
