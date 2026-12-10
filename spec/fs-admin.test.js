@@ -121,15 +121,15 @@ describe("fs-admin", function () {
     );
 
     it(
-      "reports an error rather than throwing when credentials are refused",
+      "creates an empty file when ended without writing any chunks",
       operationOptions,
       function (_t, done) {
-        // The stream is returned synchronously and reports failure on it, so a
-        // caller that refuses the prompt gets an 'error' event, never a throw.
         const stream = fsAdmin.createWriteStream(filePath);
-        assert.equal(typeof stream.write, "function");
-        assert.equal(typeof stream.end, "function");
-        stream.end(() => done());
+        stream.end((error) => {
+          assert.ifError(error);
+          assert.equal(fs.statSync(filePath).size, 0);
+          done();
+        });
       },
     );
   });

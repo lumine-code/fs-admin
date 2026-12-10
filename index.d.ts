@@ -1,6 +1,8 @@
+import { Writable } from "node:stream";
+
 export function clearAuthorizationCache(): void;
 
-export function createWriteStream(filePath: string): void;
+export function createWriteStream(filePath: string): Writable;
 
 export function makeTree(directoryPath: string, callback: (error: Error | null) => void): void;
 

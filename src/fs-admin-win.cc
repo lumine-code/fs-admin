@@ -77,12 +77,11 @@ void *StartChildProcess(const string &command, const vector<string> &args, bool 
 
 int WaitForChildProcessToExit(void *child_process, bool test_mode) {
   HANDLE process = static_cast<HANDLE>(child_process);
-  ::WaitForSingleObject(process, INFINITE);
-
-  DWORD code;
-  if (::GetExitCodeProcess(process, &code) == 0) return -1;
-
-  return code;
+  DWORD code = 0;
+  const bool exited = ::WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0 &&
+                      ::GetExitCodeProcess(process, &code) != FALSE;
+  ::CloseHandle(process);
+  return exited ? static_cast<int>(code) : -1;
 }
 
 std::string CreateAuthorizationForm() { return ""; }
